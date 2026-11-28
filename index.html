@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#111214">
+<title>Metronomo</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #111214;
+    --fg: #f2efe9;
+    --muted: #7d7a74;
+    --track: #2a2b2f;
+    --accent: #f0a640;
+    --good: #5cc98a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden; user-select: none; -webkit-user-select: none;
+  }
+  main {
+    height: 100%; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 26px;
+    padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+  }
+  #flash {
+    position: fixed; inset: 0; background: var(--accent);
+    opacity: 0; pointer-events: none; transition: opacity 180ms ease-out;
+  }
+  #flash.on { opacity: .55; transition: none; }
+
+  .modes { display: flex; background: #1b1c1f; border-radius: 999px; padding: 4px; }
+  .modes button {
+    border: none; background: transparent; color: var(--muted);
+    font: inherit; font-size: 15px; padding: 10px 20px; border-radius: 999px;
+  }
+  .modes button[aria-selected="true"] { background: var(--track); color: var(--fg); }
+
+  .dial { position: relative; width: min(88vw, 58vh, 460px); aspect-ratio: 1; touch-action: none; }
+  .dial svg { width: 100%; height: 100%; display: block; }
+  #ticks line, #scale line { stroke: var(--muted); stroke-linecap: round; }
+  #ticks line.major, #scale line.major { stroke: var(--fg); }
+  #knob { fill: var(--accent); transition: fill 150ms; }
+  #knob.good { fill: var(--good); }
+  #knob.idle { fill: var(--track); }
+  .center {
+    position: absolute; inset: 22%; border-radius: 50%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #1b1c1f; border: none; color: var(--fg); cursor: pointer;
+    transition: transform 90ms ease-out, background 200ms;
+  }
+  .center.beat { transform: scale(1.04); }
+  .center.running { background: #24211c; }
+  .center.good { background: #1a2620; }
+  #big { font-size: clamp(56px, 18vw, 110px); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+  #big.note { font-size: clamp(48px, 15vw, 92px); }
+  #big sub { font-size: .35em; font-weight: 400; color: var(--muted); vertical-align: baseline; margin-left: 2px; }
+  #label { font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  #state { font-size: 13px; color: var(--accent); margin-top: 10px; letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+  .center.good #state { color: var(--good); }
+  .dim { opacity: .35; }
+
+  .bottom { display: flex; gap: 14px; min-height: 48px; align-items: center; }
+  .bottom button {
+    min-width: 112px; padding: 12px 18px; border-radius: 999px;
+    border: 1px solid var(--track); background: transparent; color: var(--muted);
+    font: inherit; font-size: 15px;
+  }
+  .bottom button[aria-pressed="true"] { color: var(--fg); border-color: var(--accent); }
+  .steps { gap: 22px; }
+  .steps button {
+    min-width: 0; width: 72px; height: 56px; padding: 0;
+    color: var(--fg); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums;
+    touch-action: manipulation;
+  }
+  .steps button:active { border-color: var(--accent); background: #1b1c1f; }
+  #refA { font-size: 17px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 13px; text-align: center; min-height: 1.3em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="flash"></div>
+<main>
+  <div class="modes" role="tablist">
+    <button id="tabMetro" role="tab" aria-selected="true">Metronomo</button>
+    <button id="tabTuner" role="tab" aria-selected="false">Accordatore</button>
+  </div>
+
+  <div class="dial" id="dial">
+    <svg viewBox="-100 -100 200 200" aria-hidden="true">
+      <circle r="92" fill="none" stroke="var(--track)" stroke-width="12"/>
+      <g id="ticks"></g>
+      <g id="scale" hidden></g>
+      <circle id="knob" cx="0" cy="-92" r="7"/>
+    </svg>
+    <button class="center" id="toggle" aria-label="Avvia / ferma">
+      <span id="big">100</span>
+      <span id="label">Andante</span>
+      <span id="state">▶ TOCCA</span>
+    </button>
+  </div>
+
+  <div class="bottom steps" id="stepControls">
+    <button id="minus2" aria-label="Diminuisci di 2">−2</button>
+    <button id="plus2" aria-label="Aumenta di 2">+2</button>
+  </div>
+  <div class="bottom" id="metroControls">
+    <button id="soundBtn" aria-pressed="true">♪ Suono</button>
+    <button id="flashBtn" aria-pressed="true">✺ Flash</button>
+  </div>
+  <div class="bottom" id="tunerControls" hidden>
+    <span id="refA">La₄ = 440 Hz</span>
+  </div>
+  <div class="hint" id="hint">Ruota l'anello per cambiare tempo</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : +v; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+};
+
+let mode = 'metro';
+let ctx = null;
+function audio() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  return ctx;
+}
+
+// ================= METRONOME STATE =================
+const MIN = 30, MAX = 250, BPM_PER_TURN = 60;
+let bpm = store.get('bpm', 100); if (!(bpm >= MIN && bpm <= MAX)) bpm = 100;
+let bpmFloat = bpm;
+let sound = true, flash = true;
+
+// ================= TUNER STATE =================
+const A_MIN = 415, A_MAX = 466, HZ_PER_TURN = 24;
+let refA = store.get('refA', 440); if (!(refA >= A_MIN && refA <= A_MAX)) refA = 440;
+let refAFloat = refA;
+const NAMES = ['Do', 'Do♯', 'Re', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
+const CENT_DEG = 1.2;   // ±50 cents -> ±60° on the ring
+
+// ================= DIAL GRAPHICS =================
+function line(parent, a, r1, r2, w, major) {
+  a = a * Math.PI / 180;
+  const l = document.createElementNS(SVGNS, 'line');
+  l.setAttribute('x1', r1 * Math.sin(a)); l.setAttribute('y1', -r1 * Math.cos(a));
+  l.setAttribute('x2', r2 * Math.sin(a)); l.setAttribute('y2', -r2 * Math.cos(a));
+  l.setAttribute('stroke-width', w);
+  if (major) l.classList.add('major');
+  parent.appendChild(l);
+}
+for (let i = 0; i < 60; i++) line($('ticks'), i * 6, i % 5 ? 83 : 80, 89, i % 5 ? 1 : 2, i % 5 === 0);
+for (let c = -50; c <= 50; c += 5) {
+  const major = c % 25 === 0;
+  line($('scale'), c * CENT_DEG, c === 0 ? 74 : major ? 80 : 84, 89, c === 0 ? 3 : major ? 2 : 1, major);
+}
+
+function tempoName(b) {
+  if (b < 45) return 'Grave'; if (b < 60) return 'Largo'; if (b < 66) return 'Larghetto';
+  if (b < 76) return 'Adagio'; if (b < 108) return 'Andante'; if (b < 120) return 'Moderato';
+  if (b < 156) return 'Allegro'; if (b < 176) return 'Vivace'; if (b < 200) return 'Presto';
+  return 'Prestissimo';
+}
+function renderMetro() {
+  $('big').className = '';
+  $('big').textContent = bpm;
+  $('label').textContent = tempoName(bpm);
+  const deg = bpmFloat * 360 / BPM_PER_TURN;
+  $('ticks').setAttribute('transform', `rotate(${deg})`);
+  $('knob').setAttribute('transform', `rotate(${deg})`);
+  $('knob').setAttribute('class', '');
+}
+function renderRefA() { $('refA').textContent = `La₄ = ${refA} Hz`; }
+
+// ================= RING ROTATION =================
+const dial = $('dial');
+let dragging = false, lastAngle = 0;
+function angleOf(e) {
+  const r = dial.getBoundingClientRect();
+  return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2))) * 180 / Math.PI;
+}
+dial.addEventListener('pointerdown', e => {
+  if (e.target.closest('.center')) return;
+  dragging = true; lastAngle = angleOf(e);
+  dial.setPointerCapture(e.pointerId);
+});
+dial.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const a = angleOf(e);
+  let d = a - lastAngle;
+  if (d > 180) d -= 360; if (d < -180) d += 360;
+  lastAngle = a;
+  if (mode === 'metro') {
+    bpmFloat = Math.min(MAX, Math.max(MIN, bpmFloat + d * BPM_PER_TURN / 360));
+    const nb = Math.round(bpmFloat);
+    if (nb !== bpm) { bpm = nb; tick(); store.set('bpm', bpm); }
+    renderMetro();
+  } else {
+    refAFloat = Math.min(A_MAX, Math.max(A_MIN, refAFloat + d * HZ_PER_TURN / 360));
+    const na = Math.round(refAFloat);
+    if (na !== refA) { refA = na; tick(); store.set('refA', refA); renderRefA(); }
+  }
+});
+const tick = () => { if (navigator.vibrate) navigator.vibrate(4); };
+const stopDrag = () => { dragging = false; bpmFloat = bpm; refAFloat = refA; if (mode === 'metro') renderMetro(); };
+dial.addEventListener('pointerup', stopDrag);
+dial.addEventListener('pointercancel', stopDrag);
+
+// ================= METRONOME =================
+let running = false, nextTime = 0, timer = null;
+const beats = [];
+const LOOKAHEAD = 0.12, INTERVAL = 25;
+
+function click(t) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = 1500;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(1, t + 0.001);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+  o.connect(g).connect(ctx.destination);
+  o.start(t); o.stop(t + 0.05);
+}
+function schedule() {
+  while (nextTime < ctx.currentTime + LOOKAHEAD) {
+    if (sound) click(nextTime);
+    beats.push(nextTime);
+    nextTime += 60 / bpm;
+  }
+}
+function visualLoop() {
+  if (!running) return;
+  const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  const now = ctx.currentTime - lat;
+  let hit = false;
+  while (beats.length && beats[0] <= now) { beats.shift(); hit = true; }
+  if (hit) pulse();
+  requestAnimationFrame(visualLoop);
+}
+function pulse() {
+  const c = $('toggle');
+  c.classList.add('beat'); setTimeout(() => c.classList.remove('beat'), 90);
+  if (flash) {
+    const f = $('flash');
+    f.classList.add('on');
+    requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+  }
+}
+async function startMetro() {
+  await audio().resume();
+  running = true; beats.length = 0;
+  nextTime = ctx.currentTime + 0.06;
+  schedule(); timer = setInterval(schedule, INTERVAL);
+  requestAnimationFrame(visualLoop);
+  $('state').textContent = '■ STOP';
+  $('toggle').classList.add('running');
+  keepAwake(true);
+}
+function stopMetro() {
+  running = false; clearInterval(timer);
+  $('state').textContent = '▶ TOCCA';
+  $('toggle').classList.remove('running');
+  keepAwake(false);
+}
+
+// ================= TUNER =================
+let mic = null, analyser = null, buf = null, nsdf = null, tunerTimer = null, listening = false;
+const freqHist = [];
+let lastDetect = 0, targetCents = 0, shownCents = 0, curNote = null;
+
+// McLeod Pitch Method (normalized square difference function)
+function detectPitch(x, sr) {
+  const n = x.length;
+  let rms = 0;
+  for (let i = 0; i < n; i++) rms += x[i] * x[i];
+  if (Math.sqrt(rms / n) < 0.006) return -1;
+  const maxTau = Math.min(Math.floor(sr / 38), n >> 1);
+  for (let tau = 0; tau <= maxTau; tau++) {
+    let acf = 0, m = 0;
+    for (let j = 0, e = n - tau; j < e; j++) {
+      const a = x[j], b = x[j + tau];
+      acf += a * b; m += a * a + b * b;
+    }
+    nsdf[tau] = m > 0 ? 2 * acf / m : 0;
+  }
+  const peaks = [];
+  let t = 1;
+  while (t < maxTau && nsdf[t] > 0) t++;          // skip zero-lag lobe
+  while (t < maxTau) {
+    while (t < maxTau && nsdf[t] <= 0) t++;
+    let best = -1;
+    while (t < maxTau && nsdf[t] > 0) { if (best < 0 || nsdf[t] > nsdf[best]) best = t; t++; }
+    if (best > 0) peaks.push(best);
+  }
+  if (!peaks.length) return -1;
+  let top = 0;
+  for (const p of peaks) top = Math.max(top, nsdf[p]);
+  if (top < 0.6) return -1;
+  const p = peaks.find(p => nsdf[p] >= 0.9 * top);
+  const a = nsdf[p - 1], b = nsdf[p], c = nsdf[p + 1];
+  const den = a - 2 * b + c;
+  const shift = den !== 0 ? (a - c) / (2 * den) : 0;
+  return sr / (p + shift);
+}
+
+function tunerTick() {
+  analyser.getFloatTimeDomainData(buf);
+  const f = detectPitch(buf, ctx.sampleRate);
+  if (f > 25 && f < 4200) {
+    freqHist.push(f); if (freqHist.length > 5) freqHist.shift();
+    const med = [...freqHist].sort((a, b) => a - b)[freqHist.length >> 1];
+    const n = 12 * Math.log2(med / refA) + 69;
+    const nr = Math.round(n);
+    targetCents = (n - nr) * 100;
+    if (curNote !== nr) { curNote = nr; shownCents = targetCents; }
+    lastDetect = performance.now();
+    showNote(nr, med);
+  } else if (performance.now() - lastDetect > 400) {
+    freqHist.length = 0;
+  }
+}
+function showNote(nr, f) {
+  const name = NAMES[((nr % 12) + 12) % 12], oct = Math.floor(nr / 12) - 1;
+  const big = $('big');
+  big.className = 'note';
+  big.innerHTML = `${name}<sub>${oct}</sub>`;
+  $('label').textContent = `${f.toFixed(1)} Hz`;
+}
+function tunerLoop() {
+  if (!listening) return;
+  const age = performance.now() - lastDetect;
+  const fresh = age < 700;
+  shownCents += (targetCents - shownCents) * 0.25;
+  const knob = $('knob'), center = $('toggle');
+  knob.setAttribute('transform', `rotate(${Math.max(-60, Math.min(60, shownCents * CENT_DEG))})`);
+  const good = fresh && Math.abs(targetCents) < 5;
+  knob.setAttribute('class', !fresh ? 'idle' : good ? 'good' : '');
+  center.classList.toggle('good', good);
+  $('big').classList.toggle('dim', !fresh);
+  $('label').classList.toggle('dim', !fresh);
+  if (fresh) {
+    const c = Math.round(targetCents);
+    $('state').textContent = good ? '✓ INTONATO' : c > 0 ? `+${c} cent ▲` : `${c} cent ▼`;
+  } else if (lastDetect) {
+    $('state').textContent = '…';
+  }
+  requestAnimationFrame(tunerLoop);
+}
+async function startTuner() {
+  try {
+    await audio().resume();
+    if (!mic) {
+      mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+    }
+    const src = ctx.createMediaStreamSource(mic);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 4096;
+    src.connect(analyser);
+    buf = new Float32Array(analyser.fftSize);
+    nsdf = new Float32Array(analyser.fftSize);
+    listening = true; lastDetect = 0; curNote = null;
+    $('big').className = 'note'; $('big').textContent = '—';
+    $('label').textContent = 'Suona una nota';
+    $('state').textContent = '';
+    tunerTimer = setInterval(tunerTick, 50);
+    requestAnimationFrame(tunerLoop);
+    keepAwake(true);
+  } catch (err) {
+    $('big').className = 'note'; $('big').textContent = '🎤';
+    $('label').textContent = 'Microfono non disponibile';
+    $('state').textContent = 'TOCCA PER RIPROVARE';
+  }
+}
+function stopTuner() {
+  listening = false; clearInterval(tunerTimer);
+  if (mic) { mic.getTracks().forEach(t => t.stop()); mic = null; }
+  $('toggle').classList.remove('good');
+  $('big').classList.remove('dim'); $('label').classList.remove('dim');
+  keepAwake(false);
+}
+
+// ================= WAKE LOCK =================
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (running || listening)) keepAwake(true);
+});
+
+// ================= MODES =================
+function setMode(m) {
+  if (m === mode) return;
+  if (mode === 'metro' && running) stopMetro();
+  if (mode === 'tuner') stopTuner();
+  mode = m;
+  $('tabMetro').setAttribute('aria-selected', m === 'metro');
+  $('tabTuner').setAttribute('aria-selected', m === 'tuner');
+  $('ticks').hidden = m !== 'metro';
+  $('scale').hidden = m !== 'tuner';
+  $('metroControls').hidden = m !== 'metro';
+  $('stepControls').hidden = m !== 'metro';
+  $('tunerControls').hidden = m !== 'tuner';
+  if (m === 'metro') {
+    $('hint').textContent = "Ruota l'anello per cambiare tempo";
+    $('state').textContent = '▶ TOCCA';
+    renderMetro();
+  } else {
+    $('hint').textContent = "Ruota l'anello per cambiare il La di riferimento";
+    $('knob').setAttribute('transform', 'rotate(0)');
+    $('knob').setAttribute('class', 'idle');
+    renderRefA();
+    startTuner();
+  }
+}
+$('tabMetro').addEventListener('click', () => setMode('metro'));
+$('tabTuner').addEventListener('click', () => setMode('tuner'));
+
+$('toggle').addEventListener('click', () => {
+  if (mode === 'metro') running ? stopMetro() : startMetro();
+  else if (!listening) startTuner();
+});
+$('soundBtn').addEventListener('click', e => { sound = !sound; e.currentTarget.setAttribute('aria-pressed', sound); });
+$('flashBtn').addEventListener('click', e => { flash = !flash; e.currentTarget.setAttribute('aria-pressed', flash); });
+
+// ================= STEP BUTTONS (±2 tacche = ±2 BPM; tenendo premuto ripete) =================
+function stepBpm(d) {
+  const nb = Math.min(MAX, Math.max(MIN, bpm + d));
+  if (nb === bpm) return;
+  bpm = bpmFloat = nb; tick(); store.set('bpm', bpm); renderMetro();
+}
+for (const [id, d] of [['minus2', -2], ['plus2', 2]]) {
+  const b = $(id);
+  let hold = null, rep = null;
+  const stop = () => { clearTimeout(hold); clearInterval(rep); hold = rep = null; };
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); stepBpm(d);
+    hold = setTimeout(() => { rep = setInterval(() => stepBpm(d), 120); }, 450);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, stop));
+  b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepBpm(d); } });
+}
+
+renderMetro();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
